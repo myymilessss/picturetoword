@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>圖片文字擷取工具 (OCR)</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --success: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 1000px;
+      margin: 0 auto;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.5rem;
+    }
+    .subtitle {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 16px;
+      background: var(--card);
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    select, button {
+      font-size: 0.95rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      background: #0f172a;
+      color: var(--text);
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #0f172a;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+    button.success {
+      background: var(--success);
+      color: #052e16;
+      border-color: var(--success);
+      font-weight: 600;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 768px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      min-height: 400px;
+    }
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      font-weight: 600;
+    }
+    .drop-zone {
+      flex: 1;
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      overflow: hidden;
+      position: relative;
+      min-height: 300px;
+    }
+    .drop-zone.dragover {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .drop-zone img {
+      max-width: 100%;
+      max-height: 360px;
+      object-fit: contain;
+      border-radius: 6px;
+    }
+    .drop-hint {
+      color: var(--muted);
+      line-height: 1.6;
+    }
+    .drop-hint strong { color: var(--accent); }
+    textarea {
+      flex: 1;
+      width: 100%;
+      min-height: 300px;
+      resize: vertical;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 0.98rem;
+      line-height: 1.6;
+      font-family: inherit;
+    }
+    textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .status-bar {
+      margin-top: 12px;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .progress-wrap {
+      height: 6px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.15s ease;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>圖片文字擷取工具 (OCR)</h1>
+    <p class="subtitle">支援上傳圖片、拖曳放入，或直接按 <strong>Ctrl + V</strong> 貼上截圖即可擷取文字</p>
+
+    <div class="toolbar">
+      <label for="langSelect">辨識語言：</label>
+      <select id="langSelect">
+        <option value="chi_tra+eng" selected>繁體中文 + 英文</option>
+        <option value="chi_sim+eng">簡體中文 + 英文</option>
+        <option value="eng">僅英文</option>
+        <option value="jpn+eng">日文 + 英文</option>
+      </select>
+      <button id="recognizeBtn" class="primary" disabled>重新辨識</button>
+      <button id="clearBtn" disabled>清除</button>
+      <input type="file" id="fileInput" accept="image/*" hidden />
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <div class="panel-header">
+          <span>圖片來源</span>
+          <button id="uploadBtn" type="button">選擇圖片</button>
+        </div>
+        <div id="dropZone" class="drop-zone">
+          <div class="drop-hint" id="dropHint">
+            點擊此處選擇圖片、將圖片拖曳進來<br />
+            或直接按 <strong>Ctrl + V</strong> 貼上剪貼簿圖片
+          </div>
+          <img id="previewImg" alt="圖片預覽" hidden />
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <span>擷取結果</span>
+          <button id="copyBtn" class="primary" disabled>一鍵複製文字</button>
+        </div>
+        <textarea id="resultText" placeholder="辨識出的文字會顯示在這裡，你可以直接選取或一鍵複製..."></textarea>
+        <div class="status-bar">
+          <div id="statusText">等待圖片輸入...</div>
+          <div class="progress-wrap">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('fileInput');
+    const uploadBtn = document.getElementById('uploadBtn');
+    const dropZone = document.getElementById('dropZone');
+    const dropHint = document.getElementById('dropHint');
+    const previewImg = document.getElementById('previewImg');
+    const langSelect = document.getElementById('langSelect');
+    const recognizeBtn = document.getElementById('recognizeBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const copyBtn = document.getElementById('copyBtn');
+    const resultText = document.getElementById('resultText');
+    const statusText = document.getElementById('statusText');
+    const progressFill = document.getElementById('progressFill');
+
+    let currentBlob = null;
+    let currentPreviewUrl = null;
+    let isProcessing = false;
+
+    const statusMap = {
+      'loading tesseract core': '載入 OCR 核心中...',
+      'initializing tesseract': '初始化辨識引擎...',
+      'loading language traineddata': '下載語言模型中（首次使用會較久）...',
+      'initializing api': '準備辨識環境...',
+      'recognizing text': '正在辨識文字...'
+    };
+
+    function setProgress(pct, message) {
+      progressFill.style.width = `${Math.round(pct * 100)}%`;
+      if (message) statusText.textContent = message;
+    }
+
+    function loadImage(fileOrBlob) {
+      if (!fileOrBlob || !fileOrBlob.type.startsWith('image/')) {
+        statusText.textContent = '請提供有效的圖片檔案。';
+        return;
+      }
+      if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
+      currentBlob = fileOrBlob;
+      currentPreviewUrl = URL.createObjectURL(fileOrBlob);
+
+      previewImg.src = currentPreviewUrl;
+      previewImg.hidden = false;
+      dropHint.hidden = true;
+      recognizeBtn.disabled = false;
+      clearBtn.disabled = false;
+
+      runOCR();
+    }
+
+    async function runOCR() {
+      if (!currentBlob || isProcessing) return;
+      if (typeof Tesseract === 'undefined') {
+        statusText.textContent = '無法載入 Tesseract.js，請確認網路連線正常。';
+        return;
+      }
+
+      isProcessing = true;
+      recognizeBtn.disabled = true;
+      langSelect.disabled = true;
+      resultText.value = '';
+      copyBtn.disabled = true;
+      setProgress(0, '啟動辨識中...');
+
+      let worker = null;
+      try {
+        worker = await Tesseract.createWorker(langSelect.value, 1, {
+          workerBlobURL: true,
+          logger: (m) => {
+            const label = statusMap[m.status] || m.status;
+            const pct = typeof m.progress === 'number' ? m.progress : 0;
+            setProgress(pct, `${label} (${Math.round(pct * 100)}%)`);
+          }
+        });
+
+        const { data: { text } } = await worker.recognize(currentBlob);
+        const cleaned = text.trim();
+        resultText.value = cleaned;
+        copyBtn.disabled = cleaned.length === 0;
+        setProgress(1, cleaned ? '辨識完成！可直接複製文字。' : '辨識完成，但未偵測到文字。');
+      } catch (err) {
+        console.error(err);
+        setProgress(0, `辨識失敗：${err.message || err}`);
+      } finally {
+        if (worker) await worker.terminate();
+        isProcessing = false;
+        recognizeBtn.disabled = !currentBlob;
+        langSelect.disabled = false;
+      }
+    }
+
+    // 點擊上傳
+    uploadBtn.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files[0]) loadImage(e.target.files[0]);
+      fileInput.value = '';
+    });
+
+    // 拖曳上傳
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      if (e.dataTransfer.files[0]) loadImage(e.dataTransfer.files[0]);
+    });
+
+    // Ctrl+V 貼上剪貼簿圖片
+    document.addEventListener('paste', (e) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          e.preventDefault();
+          loadImage(item.getAsFile());
+          break;
+        }
+      }
+    });
+
+    // 重新辨識 & 清除
+    recognizeBtn.addEventListener('click', runOCR);
+    clearBtn.addEventListener('click', () => {
+      if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
+      currentBlob = null;
+      currentPreviewUrl = null;
+      previewImg.hidden = true;
+      previewImg.src = '';
+      dropHint.hidden = false;
+      resultText.value = '';
+      recognizeBtn.disabled = true;
+      clearBtn.disabled = true;
+      copyBtn.disabled = true;
+      setProgress(0, '等待圖片輸入...');
+    });
+
+    // 手動編輯文字時維持複製按鈕狀態
+    resultText.addEventListener('input', () => {
+      copyBtn.disabled = resultText.value.trim().length === 0;
+    });
+
+    // 一鍵複製
+    copyBtn.addEventListener('click', async () => {
+      const text = resultText.value;
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        resultText.select();
+        document.execCommand('copy');
+      }
+      const original = copyBtn.textContent;
+      copyBtn.textContent = '已複製！';
+      copyBtn.classList.replace('primary', 'success');
+      setTimeout(() => {
+        copyBtn.textContent = original;
+        copyBtn.classList.replace('success', 'primary');
+      }, 1500);
+    });
+  </script>
+</body>
+</html>
